@@ -1,5 +1,7 @@
 # 魂天シミュレーター
 
+Node.js 24以上とpnpmが必要です。`pnpm simulate` で基準条件を実行し、結果をJSONで出力します。小規模実行: `pnpm simulate '{"players":12,"k":8,"repetitions":2}'`。
+
 ## 資料
 
 - [雀魂の段位戦仕様](docs/ranked-match-rules.md)
@@ -12,5 +14,6 @@
 - 雀魂の段位戦仕様の調査資料を追加。
 - 魂天割合シミュレーションのモデルと判定基準を追加。
 - 段位戦の順位点の基準資料を雀魂.infoに統一。
+- TypeScriptで段位戦シミュレーターを追加。
 
 詳細は[変更履歴](changelog.md)を参照。
