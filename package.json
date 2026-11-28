@@ -1,0 +1,11 @@
+{
+  "name": "konten-sim",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "simulate": "node src/cli.ts",
+    "test": "node --test test/simulator.test.ts"
+  }
+}
