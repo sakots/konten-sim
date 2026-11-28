@@ -88,3 +88,21 @@ Node.js 24以上とpnpmを使用する。`pnpm simulate` は基準条件のJSON�
 
 設定キーは `players`, `format` (`4-east`, `4-south`, `3-east`, `3-south`), `skill` (`equal`, `mixed`), `noise`, `upperPercent`（整数の百分率）, `k`, `repetitions`, `seed`（十進文字列）, `saint3Initial`（4500または4000）。上位部屋選択の抽選には0〜99の一様整数を使う。確率0%・100%の場合、確率0の部屋は成立可能性の判定に含めない。
 比較実行では、指定人数で卓を成立させられない対局形式を除く。
+
+### `.env` から実行
+
+`.env.example` をプロジェクト直下の `.env` にコピーし、`pnpm dev` を実行する。出力形式は `pnpm simulate` と同じ。`pnpm dev --compare` では `.env` の条件を起点に比較する。
+
+| 環境変数 | 設定キー |
+| --- | --- |
+| `SIM_PLAYERS` | `players` |
+| `SIM_FORMAT` | `format` |
+| `SIM_SKILL` | `skill` |
+| `SIM_NOISE` | `noise` |
+| `SIM_UPPER_PERCENT` | `upperPercent` |
+| `SIM_K` | `k` |
+| `SIM_REPETITIONS` | `repetitions` |
+| `SIM_SEED` | `seed` |
+| `SIM_SAINT3_INITIAL` | `saint3Initial` |
+
+`.env` にない項目は基準値を使う。同名のシェル環境変数があれば、Node.jsの仕様に従いそちらが優先される。数値は十進整数で指定し、空や不正な値はエラーとする。`SIM_SEED` は精度を保つため文字列として読む。`.env` がない場合はエラーになり、`pnpm simulate` は引き続き `.env` を読まない。

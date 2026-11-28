@@ -2,6 +2,8 @@
 
 Node.js 24以上とpnpmが必要です。`pnpm simulate` で基準条件を実行し、結果をJSONで出力します。小規模実行: `pnpm simulate '{"players":12,"k":8,"repetitions":2}'`。
 
+環境ファイルから実行するには `cp .env.example .env` で設定を作り、値を編集して `pnpm dev` を実行します。
+
 ## 資料
 
 - [雀魂の段位戦仕様](docs/ranked-match-rules.md)
@@ -15,5 +17,6 @@ Node.js 24以上とpnpmが必要です。`pnpm simulate` で基準条件を実�
 - 魂天割合シミュレーションのモデルと判定基準を追加。
 - 段位戦の順位点の基準資料を雀魂.infoに統一。
 - TypeScriptで段位戦シミュレーターを追加。
+- `.env` の条件でシミュレーションする `pnpm dev` を追加。
 
 詳細は[変更履歴](changelog.md)を参照。
