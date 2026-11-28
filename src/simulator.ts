@@ -66,10 +66,11 @@ function splitMix(seed: bigint) {
     return z ^ (z >> 31n);
   };
 }
-function random(first: bigint, second: bigint) {
-  let a = Number(first & 0xffffffffn), b = Number(first >> 32n);
-  let c = Number(second & 0xffffffffn), d = Number(second >> 32n);
-  return (bound: number) => {
+type RandomState = [number, number, number, number];
+type Random = {draw: (bound: number) => number; state: () => RandomState};
+
+function random([a, b, c, d]: RandomState): Random {
+  const draw = (bound: number) => {
     const limit = 0x100000000 - (0x100000000 % bound);
     for (;;) {
       const x = Math.imul(b, 5);
@@ -80,23 +81,51 @@ function random(first: bigint, second: bigint) {
       if (result < limit) return result % bound;
     }
   };
+  return {draw, state: (): RandomState => [a, b, c, d]};
 }
 
-function run(s: Settings, draw: (bound: number) => number) {
+type Snapshot = {round: number; ranks: number[]; konten: number};
+type RoomStats = {name: string; tables: number; skipped: number};
+export type RoundCheckpoint = {
+  round: number; random: RandomState;
+  ranks: number[]; values: number[]; lateGames: number[]; reached: number[]; played: number[];
+  rankCounts: number[]; rooms: RoomStats[]; snapshots: Snapshot[];
+  konten: number; ever: number; firstMajority: number | null; stalledAt: number | null;
+  early: number; lateFirst: number; lateSecond: number;
+};
+
+export type RunResult = {
+  snapshots: Snapshot[]; ever: number; firstMajority: number | null; stalledAt: number | null;
+  rooms: RoomStats[]; lateGames: {min: number; median: number; max: number; zero: number};
+  averages: {early: number; lateFirst: number; lateSecond: number; late: number};
+};
+export type SimulationResult = {
+  settings: Settings; rulesVersion: string; rounds: number; rankNames: string[]; runs: RunResult[];
+  summary: {
+    mean: number; interval95: [number, number]; decision: 'above' | 'not-above' | 'inconclusive';
+    stable: boolean; differences: {horizon: number; late: number}; inactiveRuns: number; allPlayersActive: boolean;
+  };
+};
+
+function* run(s: Settings, rng: Random, saved?: RoundCheckpoint): Generator<() => RoundCheckpoint, RunResult> {
   const {players:n, k, upperPercent, noise, saint3Initial} = s;
   const mode = formats.indexOf(s.format), m = mode < 2 ? 4 : 3;
-  const ranks = new Uint8Array(n), values = new Float64Array(n), lateGames = new Uint32Array(n);
-  const reached = new Uint8Array(n), played = new Uint32Array(n);
+  const ranks = saved ? Uint8Array.from(saved.ranks) : new Uint8Array(n);
+  const values = saved ? Float64Array.from(saved.values) : new Float64Array(n);
+  const lateGames = saved ? Uint32Array.from(saved.lateGames) : new Uint32Array(n);
+  const reached = saved ? Uint8Array.from(saved.reached) : new Uint8Array(n);
+  const played = saved ? Uint32Array.from(saved.played) : new Uint32Array(n);
   const skill = Int8Array.from(ranks, (_, id) => s.skill === 'mixed' ? (id % 3 - 1) * 25 : 0);
-  const rankCounts = Array<number>(35).fill(0);
-  rankCounts[0] = n;
-  const rooms = roomNames.map(name => ({name, tables:0, skipped:0}));
+  const rankCounts = saved?.rankCounts ?? Array<number>(35).fill(0);
+  if (!saved) rankCounts[0] = n;
+  const rooms = saved?.rooms ?? roomNames.map(name => ({name, tables:0, skipped:0}));
   const queues = rooms.map(() => new Uint32Array(n));
   const counts = new Uint32Array(5), possible = new Uint32Array(5), performance = new Int32Array(m);
-  const snapshots: {round:number; ranks:number[]; konten:number}[] = [];
-  let konten = 0, ever = 0, firstMajority: number|null = null, stalledAt: number|null = null;
-  let early = 0, lateFirst = 0, lateSecond = 0;
-  for (let round = 1; round <= 2*k; round++) {
+  const snapshots: Snapshot[] = saved?.snapshots ?? [];
+  let {konten = 0, ever = 0, firstMajority = null, stalledAt = null,
+    early = 0, lateFirst = 0, lateSecond = 0} = saved ?? {};
+  const {draw} = rng;
+  for (let round = (saved?.round ?? 0) + 1; round <= 2*k; round++) {
     if (stalledAt === null) {
       counts.fill(0); possible.fill(0);
       for (let id = 0; id < n; id++) {
@@ -157,6 +186,14 @@ function run(s: Settings, draw: (bound: number) => number) {
     else if (round > k) lateFirst += konten;
     else if (round > k/2) early += konten;
     if (round % (k/2) === 0) snapshots.push({round, ranks:rankCounts.slice(), konten:konten/n});
+    if (round % 64 === 0 || round === 2*k) {
+      // Copy large arrays only if the caller actually requests a checkpoint.
+      yield (): RoundCheckpoint => ({
+        round, random: rng.state(), ranks: Array.from(ranks), values: Array.from(values),
+        lateGames: Array.from(lateGames), reached: Array.from(reached), played: Array.from(played),
+        rankCounts, rooms, snapshots, konten, ever, firstMajority, stalledAt, early, lateFirst, lateSecond,
+      });
+    }
   }
   lateGames.sort();
   let zero = 0;
@@ -167,9 +204,20 @@ function run(s: Settings, draw: (bound: number) => number) {
     averages:{early:early/half, lateFirst:lateFirst/half, lateSecond:lateSecond/half, late:(lateFirst+lateSecond)/(2*half)}};
 }
 
-export function simulate(s: Settings) {
+export function* simulateSteps(s: Settings, runs: RunResult[] = [], saved?: RoundCheckpoint): Generator<() => RoundCheckpoint, SimulationResult> {
   const seed = splitMix(BigInt(s.seed));
-  const runs = Array.from({length:s.repetitions}, () => run(s, random(seed(), seed())));
+  for (let i = 0; i < runs.length; i++) {
+    seed(); seed();
+  }
+  while (runs.length < s.repetitions) {
+    const first = seed(), second = seed();
+    const rng = random(saved?.random ?? [
+      Number(first & 0xffffffffn), Number(first >> 32n),
+      Number(second & 0xffffffffn), Number(second >> 32n),
+    ]);
+    runs.push(yield* run(s, rng, saved));
+    saved = undefined;
+  }
   const average = (key: keyof typeof runs[number]['averages']) => runs.reduce((sum, r) => sum + r.averages[key], 0) / runs.length;
   const mean = average('late');
   const radius = Math.sqrt(Math.log(40)/(2*runs.length));
@@ -179,6 +227,13 @@ export function simulate(s: Settings) {
   return {settings:s, rulesVersion:'ranked-match-rules-v1', rounds:2*s.k, rankNames, runs,
     summary:{mean, interval95:[lower, upper], decision:lower > .5 ? 'above' : upper <= .5 ? 'not-above' : 'inconclusive',
       stable:Math.max(differences.horizon, differences.late) <= .01, differences, inactiveRuns, allPlayersActive:inactiveRuns === 0}};
+}
+
+export function simulate(s: Settings) {
+  const steps = simulateSteps(s);
+  for (let step = steps.next(); ; step = steps.next()) {
+    if (step.done) return step.value;
+  }
 }
 
 export function comparisons(base: Settings): Settings[] {

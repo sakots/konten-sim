@@ -1,3 +1,5 @@
+import { loadEnvFile } from 'node:process';
+import { runCheckpointed } from './checkpoint.ts';
 import { comparisons, settings, simulate } from './simulator.ts';
 
 const envKeys = {
@@ -33,11 +35,20 @@ try {
   if (useEnv) args.shift();
   const compare = args[0] === '--compare';
   if (compare) args.shift();
-  if (useEnv && args.length) throw new Error('Usage: pnpm dev [--compare]');
-  if (args.length > 1) throw new Error('Usage: pnpm simulate [--compare] [settings JSON]');
-  const config = settings(useEnv ? envSettings() : args.length ? JSON.parse(args[0]) : {});
-  const result = compare ? comparisons(config).map(simulate) : simulate(config);
-  console.log(JSON.stringify(result, null, 2));
+  const mode = args[0] === '--checkpoint' || args[0] === '--resume' ? args.shift() : undefined;
+  const path = mode ? args.shift() : undefined;
+  if ((mode && !path) || (mode === '--resume' && (compare || args.length)) || args.length > (useEnv ? 0 : 1)) {
+    throw new Error('Usage: pnpm dev [--compare] [--checkpoint FILE] | pnpm dev --resume FILE (simulate also accepts settings JSON)');
+  }
+  let result;
+  if (mode === '--resume' && path) {
+    result = await runCheckpointed(path);
+  } else {
+    if (useEnv) loadEnvFile('.env');
+    const config = settings(useEnv ? envSettings() : args.length ? JSON.parse(args[0]) : {});
+    result = path ? await runCheckpointed(path, config, compare) : compare ? comparisons(config).map(simulate) : simulate(config);
+  }
+  if (result !== undefined) console.log(JSON.stringify(result, null, 2));
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;

@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { simulate, settings, settle } from '../src/simulator.ts';
+import { simulate, simulateSteps, settings, settle } from '../src/simulator.ts';
+import type { RunResult } from '../src/simulator.ts';
 
 test('昇降段は境界を区別し移動先の初期値を使う', () => {
   assert.deepEqual(settle(0, 20_000, 4500), [1, 0]);
@@ -53,4 +55,50 @@ test('pnpm dev が .env を読み、未指定値を補い、不正値を拒否�
   assert.deepEqual(result, simulate(settings({players: 7, format: '3-east', repetitions: 1, seed: '18446744073709551615', k: 4})));
   writeFileSync(envPath, `${fixture}SIM_K=0x4\n`);
   assert.throws(dev, /Invalid SIM_K/);
+});
+
+test('中断した反復を .env なしで再開すると連続実行と一致する', {skip: process.platform === 'win32', timeout: 8000}, async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'konten-checkpoint-'));
+  t.after(() => rmSync(cwd, {recursive: true, force: true}));
+  writeFileSync(join(cwd, 'package.json'), readFileSync('package.json'));
+  symlinkSync(resolve('src'), join(cwd, 'src'), 'junction');
+  const config = {players: 240, k: 4096, repetitions: 6, seed: '9876', noise: 75};
+  const child = spawn('pnpm', ['--silent', 'simulate', '--checkpoint', 'state.json', JSON.stringify(config)],
+    {cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe']});
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
+  let stdout = '', stderr = '', interrupted = false;
+  child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+  child.stderr.setEncoding('utf8').on('data', chunk => {
+    stderr += chunk;
+    if (!interrupted && stderr.includes('Interrupt to save:')) {
+      interrupted = true;
+      process.kill(-child.pid!, 'SIGINT');
+    }
+  });
+  const [code, signal] = await once(child, 'close');
+  assert.ok(code === 130 || signal === 'SIGINT', stderr);
+  assert.equal(stdout, '');
+  const checkpoint = JSON.parse(readFileSync(join(cwd, 'state.json'), 'utf8'));
+  assert.ok(checkpoint.active.round > 0 && checkpoint.active.round < config.k * 2, stderr);
+  const resumed = execFileSync('pnpm', ['--silent', 'dev', '--resume', 'state.json'], {cwd, encoding: 'utf8'});
+  assert.deepEqual(JSON.parse(resumed), simulate(settings(config)));
+});
+
+test('完了済み反復を保持し、次の反復の乱数列も再開後に一致する', () => {
+  const config = settings({players: 12, k: 64, repetitions: 3, seed: '14'});
+  const runs: RunResult[] = [];
+  const steps = simulateSteps(config, runs);
+  steps.next();
+  steps.next();
+  const step = steps.next();
+  if (step.done) assert.fail('Expected a checkpoint');
+  assert.equal(runs.length, 1);
+  const state = JSON.parse(JSON.stringify(step.value()));
+  const resumed = simulateSteps(config, runs, state);
+  for (let result = resumed.next(); ; result = resumed.next()) {
+    if (result.done) {
+      assert.deepEqual(result.value, simulate(config));
+      break;
+    }
+  }
 });

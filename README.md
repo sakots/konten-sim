@@ -4,6 +4,8 @@ Node.js 24以上とpnpmが必要です。`pnpm simulate` で基準条件を実�
 
 環境ファイルから実行するには `cp .env.example .env` で設定を作り、値を編集して `pnpm dev` を実行します。
 
+中断・再開: `pnpm dev --checkpoint ./simulation-state.json` で開始し、Ctrl+Cで保存します。続きは `pnpm dev --resume ./simulation-state.json` で実行できます。
+
 ## 資料
 
 - [雀魂の段位戦仕様](docs/ranked-match-rules.md)
@@ -18,5 +20,6 @@ Node.js 24以上とpnpmが必要です。`pnpm simulate` で基準条件を実�
 - 段位戦の順位点の基準資料を雀魂.infoに統一。
 - TypeScriptで段位戦シミュレーターを追加。
 - `.env` の条件でシミュレーションする `pnpm dev` を追加。
+- シミュレーションを中断し、保存した状態から再開する機能を追加。
 
 詳細は[変更履歴](changelog.md)を参照。
