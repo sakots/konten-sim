@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { simulate, settings, settle } from '../src/simulator.ts';
 
 test('昇降段は境界を区別し移動先の初期値を使う', () => {
@@ -34,4 +37,20 @@ test('CLIで三麻と比較シナリオを実行できる', () => {
   assert.equal(result[0].rounds, 8);
   assert.deepEqual(new Set(result.map((x: {settings: {format: string}}) => x.settings.format)), new Set(['3-east','3-south','4-east','4-south']));
   assert.equal(result[0].runs[0].rooms.reduce((sum: number, room: {tables: number; skipped: number}) => sum + room.tables * 3 + room.skipped, 0), 56);
+});
+
+test('pnpm dev が .env を読み、未指定値を補い、不正値を拒否する', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'konten-env-'));
+  t.after(() => rmSync(cwd, {recursive: true, force: true}));
+  writeFileSync(join(cwd, 'package.json'), readFileSync('package.json'));
+  symlinkSync(resolve('src'), join(cwd, 'src'), 'junction');
+  const envPath = join(cwd, '.env');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('SIM_')));
+  const dev = () => JSON.parse(execFileSync('pnpm', ['--silent', 'dev'], {cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}));
+  const fixture = 'SIM_PLAYERS=7\nSIM_FORMAT=3-east\nSIM_REPETITIONS=1\nSIM_SEED=18446744073709551615\n';
+  writeFileSync(envPath, `${fixture}SIM_K=4\n`);
+  const result = dev();
+  assert.deepEqual(result, simulate(settings({players: 7, format: '3-east', repetitions: 1, seed: '18446744073709551615', k: 4})));
+  writeFileSync(envPath, `${fixture}SIM_K=0x4\n`);
+  assert.throws(dev, /Invalid SIM_K/);
 });
